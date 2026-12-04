@@ -1,6 +1,7 @@
 ﻿namespace StudentGradesSystem
 
 open System
+open System.IO
 open System.Windows.Forms
 
 module Program =
@@ -8,5 +9,7 @@ module Program =
     let main argv =
         Application.EnableVisualStyles()
         Application.SetCompatibleTextRenderingDefault(false)
-        MessageBox.Show("Student Grades System - Ready!") |> ignore
+        let dataPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data", "students.json")
+        use loginForm = new LoginForm(dataPath)
+        Application.Run(loginForm)
         0

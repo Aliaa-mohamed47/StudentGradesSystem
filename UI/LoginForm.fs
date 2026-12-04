@@ -5,7 +5,7 @@ open System.Drawing
 open System.Windows.Forms
 open StudentGradesSystem.Domain
 
-type LoginForm() as this =
+type LoginForm(dataFilePath: string) as this =
     inherit Form()
 
     let title =
@@ -24,20 +24,23 @@ type LoginForm() as this =
                    BackColor = Color.SteelBlue, ForeColor = Color.White)
 
     let openScreen (user: User) =
-        match user.Role with
-        | Admin ->
-            this.Hide()
-            use admin = new AdminForm(user)
-            admin.ShowDialog() |> ignore
-            if admin.LoggedOut then
-                userBox.Clear()
-                this.Show()
-                userBox.Focus() |> ignore
-            else
-                this.Close()   
-        | Viewer ->
-           
-            MessageBox.Show("Viewer screen is not implemented yet.") |> ignore
+        this.Hide()
+        let loggedOut =
+            match user.Role with
+            | Admin ->
+                use admin = new AdminForm(user, dataFilePath)
+                admin.ShowDialog() |> ignore
+                admin.LoggedOut
+            | Viewer ->
+                use viewer = new ViewerForm(user, dataFilePath)
+                viewer.ShowDialog() |> ignore
+                viewer.LoggedOut
+        if loggedOut then
+            userBox.Clear()
+            this.Show()
+            userBox.Focus() |> ignore
+        else
+            this.Close()
 
     let tryLogin () =
         match Auth.login userBox.Text passBox.Text with
@@ -52,7 +55,6 @@ type LoginForm() as this =
             passBox.Focus() |> ignore
 
     do
-      
         this.SuspendLayout()
         this.AutoScaleDimensions <- SizeF(96.0f, 96.0f)
         this.AutoScaleMode <- AutoScaleMode.Dpi
@@ -64,7 +66,7 @@ type LoginForm() as this =
         this.StartPosition <- FormStartPosition.CenterScreen
         this.Controls.AddRange(
             [| title :> Control; userLabel; userBox; passLabel; passBox; showPass; errorLabel; loginButton |])
-        this.AcceptButton <- loginButton   
+        this.AcceptButton <- loginButton
 
         showPass.CheckedChanged.Add(fun _ -> passBox.UseSystemPasswordChar <- not showPass.Checked)
         loginButton.Click.Add(fun _ -> tryLogin ())
