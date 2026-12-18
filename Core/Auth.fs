@@ -59,3 +59,15 @@ module Auth =
         match role with
         | Admin -> "Admin"
         | Viewer -> "Viewer"
+
+    // ---- Search ----
+
+    /// Case-insensitive search by (partial) name or by ID.
+    let searchStudents (query: string) (students: Student list) : Student list =
+        let q = if isNull query then "" else query.Trim()
+        if q = "" then students
+        else
+            students
+            |> List.filter (fun s ->
+                s.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                || (string s.Id).Contains(q))

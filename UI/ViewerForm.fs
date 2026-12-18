@@ -36,6 +36,7 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
 
     let searchBox = new TextBox(Location = Point(175, 193), Size = Size(240, 28), Font = new Font("Segoe UI", 10.0f))
     let clearBtn = new Button(Text = "Reset", Location = Point(425, 192), Size = Size(75, 29), BackColor = Color.FromArgb(226, 232, 240), FlatStyle = FlatStyle.Flat)
+    let filterBox = new ComboBox(Location = Point(515, 193), Size = Size(150, 28), DropDownStyle = ComboBoxStyle.DropDownList, Font = new Font("Segoe UI", 10.0f))
     let exportBtn =
         new Button(Text = "Export Official Transcript", Location = Point(830, 191), Size = Size(210, 31),
                    BackColor = Color.FromArgb(22, 101, 52), ForeColor = Color.White,
@@ -73,9 +74,13 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
     let getSelectedReport () : StudentReport option =
         if grid.SelectedRows.Count = 0 then None
         else
-            let idx = grid.SelectedRows.[0].Index
-            if idx >= 0 && idx < displayedReports.Length then Some displayedReports.[idx]
-            else None
+            let id = grid.SelectedRows.[0].Cells.["Id"].Value :?> int
+            displayedReports |> List.tryFind (fun r -> r.Student.Id = id)
+
+    let rankOf (report: StudentReport) : int =
+        (allReports
+         |> List.sortByDescending (fun r -> r.Average)
+         |> List.findIndex (fun r -> r.Student.Id = report.Student.Id)) + 1
 
     let populateGrid (reports: StudentReport list) =
         displayedReports <- reports
@@ -83,9 +88,22 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
         for r in reports do
             let gradesStr = r.Student.Grades |> List.map (sprintf "%.1f") |> String.concat ", "
             let statusStr = match r.Status with | Passed -> "Passed" | Failed -> "Failed"
-            let rowIdx = grid.Rows.Add([| box r.Student.Id; box r.Student.Name; box gradesStr; box (sprintf "%.2f" r.Average); box statusStr |])
+            let rowIdx =
+                grid.Rows.Add([| box r.Student.Id; box r.Student.Name; box gradesStr
+                                 box (sprintf "%.2f" r.Average); box (StudentAnalytics.gradeLetter r.Average)
+                                 box (rankOf r); box statusStr |])
             grid.Rows.[rowIdx].DefaultCellStyle.ForeColor <-
                 if r.Status = Failed then Color.FromArgb(185, 28, 28) else Color.FromArgb(22, 101, 52)
+
+    let applyFilters () =
+        let byText (r: StudentReport) =
+            not (List.isEmpty (Auth.searchStudents searchBox.Text [ r.Student ]))
+        let byStatus (r: StudentReport) =
+            match filterBox.SelectedItem with
+            | :? string as s when s = "Passed" -> r.Status = Passed
+            | :? string as s when s = "Failed" -> r.Status = Failed
+            | _ -> true
+        allReports |> List.filter (fun r -> byText r && byStatus r) |> populateGrid
 
     let buildHtmlTranscript (report: StudentReport) (rank: int) =
         let statusText = match report.Status with | Passed -> "PASSED" | Failed -> "FAILED"
@@ -117,6 +135,7 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
           sprintf "<table><tr><th>Course</th><th>Grade</th></tr>%s</table>" gradesRows
           "<div class='summary'>"
           sprintf "<p><strong>Student Average:</strong> %.2f%% (Class Average: %.2f%%)</p>" report.Average currentStats.ClassAverage
+          sprintf "<p><strong>Letter Grade:</strong> %s</p>" (StudentAnalytics.gradeLetter report.Average)
           sprintf "<p><strong>Final Academic Status:</strong> <span class='status'>%s</span></p>" statusText
           "</div></div></body></html>" ]
         |> String.concat "\n"
@@ -138,14 +157,7 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
             MessageBox.Show("Official transcript exported successfully!", "Export Complete", MessageBoxButtons.OK, MessageBoxIcon.Information) |> ignore
 
     let loadData () =
-        let students =
-            match StudentStorage.loadStudents dataFilePath with
-            | Ok list when not list.IsEmpty -> list
-            | _ ->
-                [ { Id = 101; Name = "Aliaa Mohamed"; Grades = [ 95.0; 92.0; 98.0 ] }
-                  { Id = 102; Name = "Waad Sadek"; Grades = [ 88.0; 85.0; 90.0 ] }
-                  { Id = 103; Name = "Alaa Kamal"; Grades = [ 45.0; 50.0; 42.0 ] }
-                  { Id = 104; Name = "Sama Sayed"; Grades = [ 78.0; 82.0; 80.0 ] } ]
+        let students = StudentStorage.loadOrSeed dataFilePath
 
         allReports <- StudentAnalytics.buildAllReports students
         currentStats <- ClassAnalytics.computeStatistics students
@@ -157,12 +169,15 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
         lblHigh.Text <- sprintf "Highest Grade: %.2f" currentStats.HighestGrade
         lblLow.Text <- sprintf "Lowest Grade: %.2f" currentStats.LowestGrade
 
-        populateGrid allReports
+        applyFilters ()
         chartPanel.Invalidate()
 
     do
         this.Text <- $"Student Grades System - Viewer ({currentUser.Username})"
-        this.Size <- Size(1075, 675)
+        let wa = Screen.PrimaryScreen.WorkingArea
+        this.Size <- Size(min 1075 wa.Width, min 675 wa.Height)
+        this.AutoScroll <- true
+        this.AutoScrollMinSize <- Size(1060, 640)
         this.StartPosition <- FormStartPosition.CenterScreen
         this.BackColor <- Color.FromArgb(245, 247, 250)
         this.FormBorderStyle <- FormBorderStyle.FixedSingle
@@ -185,12 +200,16 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
             use labelFont = new Font("Segoe UI", 8.5f)
             g.DrawString("Live Grade Distribution (A / B / C / D / F)", titleFont, Brushes.MidnightBlue, 10.0f, 6.0f)
 
+            let countOf (letter: string) =
+                allReports
+                |> List.filter (fun r -> StudentAnalytics.gradeLetter r.Average = letter)
+                |> List.length
             let buckets =
-                [ ("A (85+)", allReports |> List.filter (fun r -> r.Average >= 85.0) |> List.length, Color.FromArgb(22, 101, 52))
-                  ("B (75-84)", allReports |> List.filter (fun r -> r.Average >= 75.0 && r.Average < 85.0) |> List.length, Color.FromArgb(29, 78, 216))
-                  ("C (65-74)", allReports |> List.filter (fun r -> r.Average >= 65.0 && r.Average < 75.0) |> List.length, Color.FromArgb(13, 148, 136))
-                  ("D (50-64)", allReports |> List.filter (fun r -> r.Average >= 50.0 && r.Average < 65.0) |> List.length, Color.FromArgb(217, 119, 6))
-                  ("F (<50)", allReports |> List.filter (fun r -> r.Average < 50.0) |> List.length, Color.FromArgb(185, 28, 28)) ]
+                [ ("A (85+)", countOf "A", Color.FromArgb(22, 101, 52))
+                  ("B (75-84)", countOf "B", Color.FromArgb(29, 78, 216))
+                  ("C (65-74)", countOf "C", Color.FromArgb(13, 148, 136))
+                  ("D (50-64)", countOf "D", Color.FromArgb(217, 119, 6))
+                  ("F (<50)", countOf "F", Color.FromArgb(185, 28, 28)) ]
             let maxCount = max 1 (buckets |> List.map (fun (_, c, _) -> c) |> List.max)
             buckets |> List.iteri (fun i (name, count, col) ->
                 let x = 20 + i * 84
@@ -205,13 +224,21 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
         this.Controls.Add(chartPanel)
 
         let searchLabel = new Label(Text = "Search by ID or Name:", Font = new Font("Segoe UI", 10.0f, FontStyle.Bold), Location = Point(20, 196), AutoSize = true)
-        this.Controls.AddRange([| searchLabel :> Control; searchBox; clearBtn; exportBtn |])
+        filterBox.Items.AddRange([| box "All"; box "Passed"; box "Failed" |])
+        filterBox.SelectedIndex <- 0
+        this.Controls.AddRange([| searchLabel :> Control; searchBox; clearBtn; filterBox; exportBtn |])
 
         grid.Columns.Add("Id", "ID") |> ignore
         grid.Columns.Add("Name", "Student Name") |> ignore
         grid.Columns.Add("Grades", "Grades List") |> ignore
         grid.Columns.Add("Average", "Average") |> ignore
+        grid.Columns.Add("Letter", "Grade") |> ignore
+        grid.Columns.Add("Rank", "Rank") |> ignore
         grid.Columns.Add("Status", "Status") |> ignore
+        grid.Columns.["Id"].FillWeight <- 45.0f
+        grid.Columns.["Grades"].FillWeight <- 130.0f
+        grid.Columns.["Letter"].FillWeight <- 50.0f
+        grid.Columns.["Rank"].FillWeight <- 45.0f
         this.Controls.Add(grid)
 
         let lblHyp = new Label(Text = "Hypothetical Next Exam Grade(s):", Location = Point(15, 80), AutoSize = true, Font = new Font("Segoe UI", 9.0f), ForeColor = Color.Black)
@@ -219,18 +246,13 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
         simGroup.Controls.AddRange([| simStudentLbl :> Control; lblHyp; simNextGradeBox; simCalcBtn; lblTgt; simTargetBox; simTargetBtn; simResultLbl |])
         this.Controls.Add(simGroup)
 
-        searchBox.TextChanged.Add(fun _ ->
-            let q = searchBox.Text.Trim().ToLower()
-            let filtered =
-                if String.IsNullOrWhiteSpace(q) then allReports
-                else allReports |> List.filter (fun r -> r.Student.Name.ToLower().Contains(q) || string r.Student.Id = q)
-            populateGrid filtered
-        )
+        searchBox.TextChanged.Add(fun _ -> applyFilters ())
+        filterBox.SelectedIndexChanged.Add(fun _ -> applyFilters ())
 
         clearBtn.Click.Add(fun _ ->
             searchBox.Text <- ""
-            populateGrid allReports
-        )
+            filterBox.SelectedIndex <- 0
+            applyFilters ())
 
         grid.SelectionChanged.Add(fun _ ->
             match getSelectedReport () with
@@ -286,10 +308,7 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
         exportBtn.Click.Add(fun _ ->
             match getSelectedReport () with
             | None -> MessageBox.Show("Please select a student row first!", "No Student Selected", MessageBoxButtons.OK, MessageBoxIcon.Warning) |> ignore
-            | Some selectedReport ->
-                let sorted = allReports |> List.sortByDescending (fun r -> r.Average)
-                let rank = (sorted |> List.findIndex (fun r -> r.Student.Id = selectedReport.Student.Id)) + 1
-                exportTranscript selectedReport rank
+            | Some selectedReport -> exportTranscript selectedReport (rankOf selectedReport)
         )
 
         logoutButton.Click.Add(fun _ ->
@@ -297,5 +316,6 @@ type ViewerForm(currentUser: User, dataFilePath: string) as this =
             this.Close())
 
         this.Load.Add(fun _ -> loadData ())
+        this.Activated.Add(fun _ -> loadData ())
 
     member _.LoggedOut = loggedOut

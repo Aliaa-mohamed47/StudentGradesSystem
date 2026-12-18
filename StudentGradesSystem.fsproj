@@ -17,4 +17,8 @@
     <Compile Include="UI/LoginForm.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="data\students.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

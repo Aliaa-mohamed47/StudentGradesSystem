@@ -45,3 +45,8 @@ module StudentCrud =
                 Ok updatedList
             else
                 Error $"Student with ID {validStudent.Id} was not found."
+
+    let deleteStudent (studentId: int) (students: Student list) : Result<Student list, string> =
+        match students |> List.exists (fun s -> s.Id = studentId) with
+        | false -> Error $"Student with ID {studentId} was not found."
+        | true -> Ok (students |> List.filter (fun s -> s.Id <> studentId))

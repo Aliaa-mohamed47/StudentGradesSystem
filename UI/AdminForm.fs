@@ -7,13 +7,6 @@ open System.Globalization
 open System.Windows.Forms
 open StudentGradesSystem.Domain
 
-module AdminTempData =
-    let getAll () : Student list =
-        [ { Id = 101; Name = "Aliaa Mohamed"; Grades = [ 95.0; 92.0; 98.0 ] }
-          { Id = 102; Name = "Waad Sadek"; Grades = [ 88.0; 85.0; 90.0 ] }
-          { Id = 103; Name = "Alaa Kamal"; Grades = [ 45.0; 50.0; 42.0 ] }
-          { Id = 104; Name = "Sama Sayed"; Grades = [ 78.0; 82.0; 80.0 ] } ]
-
 type AdminForm(currentUser: User, dataFilePath: string) as this =
     inherit Form()
 
@@ -36,6 +29,8 @@ type AdminForm(currentUser: User, dataFilePath: string) as this =
     let undoButton = new Button(Text = "Undo", AutoSize = true, Enabled = false, BackColor = Color.FromArgb(226, 232, 240), FlatStyle = FlatStyle.Flat)
     let redoButton = new Button(Text = "Redo", AutoSize = true, Enabled = false, BackColor = Color.FromArgb(226, 232, 240), FlatStyle = FlatStyle.Flat)
     let importCsvButton = new Button(Text = "Import CSV", AutoSize = true, BackColor = Color.Teal, ForeColor = Color.White, FlatStyle = FlatStyle.Flat)
+    let exportCsvButton = new Button(Text = "Export CSV", AutoSize = true, BackColor = Color.Teal, ForeColor = Color.White, FlatStyle = FlatStyle.Flat)
+    let statsButton = new Button(Text = "Statistics", AutoSize = true, BackColor = Color.SteelBlue, ForeColor = Color.White, FlatStyle = FlatStyle.Flat)
     let logoutButton = new Button(Text = "Logout", AutoSize = true)
 
     let idBox = new TextBox(Dock = DockStyle.Top)
@@ -82,23 +77,31 @@ type AdminForm(currentUser: User, dataFilePath: string) as this =
         updateButton.Enabled <- false
         deleteButton.Enabled <- false
 
-    let persistAndRefresh () =
+    /// Saves the current list to the JSON file (shows an error if it fails).
+    let persist () =
         Directory.CreateDirectory(Path.GetDirectoryName(dataFilePath)) |> ignore
-        StudentStorage.saveStudents dataFilePath currentStudents |> ignore
+        match StudentStorage.saveStudents dataFilePath currentStudents with
+        | Ok () -> ()
+        | Error msg -> showError msg
+
+    /// Redraws the table only (used by the search box). No saving, no clearing the inputs.
+    let refreshGrid () =
         undoButton.Enabled <- not undoStack.IsEmpty
         redoButton.Enabled <- not redoStack.IsEmpty
-
         isLoading <- true
         grid.Rows.Clear()
-        let query = searchBox.Text.Trim()
         currentStudents
         |> List.sortBy (fun s -> s.Id)
-        |> List.filter (fun s ->
-            s.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || (string s.Id).Contains(query))
+        |> Auth.searchStudents searchBox.Text
         |> List.iter (fun s ->
             let avg = StudentAnalytics.calculateAverage s.Grades
             grid.Rows.Add([| box s.Id; box s.Name; box (formatGrades s.Grades); box (avg.ToString("F2")) |]) |> ignore)
         isLoading <- false
+        grid.ClearSelection()
+
+    let persistAndRefresh () =
+        persist ()
+        refreshGrid ()
         clearInputs ()
 
     let commitNewState (newStudents: Student list) =
@@ -133,13 +136,12 @@ type AdminForm(currentUser: User, dataFilePath: string) as this =
         | true, id ->
             let answer = MessageBox.Show($"Delete student '{nameBox.Text}'?", "Confirm", MessageBoxButtons.YesNo, MessageBoxIcon.Question)
             if answer = DialogResult.Yes then
-                match StudentStorage.deleteStudent id currentStudents with
+                match StudentCrud.deleteStudent id currentStudents with
                 | Ok updated -> commitNewState updated
                 | Error msg -> showError msg
         | _ -> showError "Select a student first."
 
-    // Functional Pipeline for Bulk CSV Import (Format: Id,Name,g1;g2;g3)
-    // Smart Functional Pipeline for Bulk CSV Import (Supports both ';' and ',' for grades)
+    // Functional pipeline for bulk CSV import (supports both ';' and ',' between grades)
     let importCsv () =
         use dlg = new OpenFileDialog(Filter = "CSV Files (*.csv)|*.csv|All Files (*.*)|*.*")
         if dlg.ShowDialog() = DialogResult.OK then
@@ -180,6 +182,7 @@ type AdminForm(currentUser: User, dataFilePath: string) as this =
                 MessageBox.Show($"Successfully imported {addedCount} new students!", "CSV Import") |> ignore
             else
                 showError "No new students imported (check that IDs are new and format is: ID,Name,85,90,78)."
+
     do
         this.SuspendLayout()
         this.AutoScaleDimensions <- SizeF(96.0f, 96.0f)
@@ -196,7 +199,7 @@ type AdminForm(currentUser: User, dataFilePath: string) as this =
             grid.Columns.[index].FillWeight <- weight
 
         let topBar = new FlowLayoutPanel(Dock = DockStyle.Top, Height = 50, Padding = Padding(10))
-        topBar.Controls.AddRange([| searchBox :> Control; undoButton; redoButton; importCsvButton; logoutButton |])
+        topBar.Controls.AddRange([| searchBox :> Control; undoButton; redoButton; importCsvButton; exportCsvButton; statsButton; logoutButton |])
 
         let side = new TableLayoutPanel(Dock = DockStyle.Right, Width = 280, ColumnCount = 1, Padding = Padding(12), AutoScroll = true)
         side.ColumnStyles.Add(ColumnStyle(SizeType.Percent, 100.0f)) |> ignore
@@ -218,6 +221,16 @@ type AdminForm(currentUser: User, dataFilePath: string) as this =
         clearButton.Click.Add(fun _ -> clearInputs ())
         importCsvButton.Click.Add(fun _ -> importCsv ())
 
+        exportCsvButton.Click.Add(fun _ ->
+            use dlg = new SaveFileDialog(Filter = "CSV Files (*.csv)|*.csv", FileName = "students.csv")
+            if dlg.ShowDialog() = DialogResult.OK then
+                match StudentStorage.exportCsv dlg.FileName currentStudents with
+                | Ok () -> MessageBox.Show("Students exported successfully!", "Export CSV") |> ignore
+                | Error msg -> showError msg)
+
+        statsButton.Click.Add(fun _ ->
+            MessageBox.Show(ClassAnalytics.classReportText currentStudents, "Class Statistics") |> ignore)
+
         undoButton.Click.Add(fun _ ->
             match undoStack with
             | prev :: rest ->
@@ -236,17 +249,14 @@ type AdminForm(currentUser: User, dataFilePath: string) as this =
                 persistAndRefresh ()
             | [] -> ())
 
-        searchBox.TextChanged.Add(fun _ -> persistAndRefresh ())
+        searchBox.TextChanged.Add(fun _ -> refreshGrid ())
         grid.SelectionChanged.Add(fun _ -> fillFromSelection ())
         logoutButton.Click.Add(fun _ ->
             loggedOut <- true
             this.Close())
 
         this.Load.Add(fun _ ->
-            currentStudents <-
-                match StudentStorage.loadStudents dataFilePath with
-                | Ok list when not list.IsEmpty -> list
-                | _ -> AdminTempData.getAll ()
+            currentStudents <- StudentStorage.loadOrSeed dataFilePath
             persistAndRefresh ())
         this.Shown.Add(fun _ -> clearInputs ())
         this.ResumeLayout(false)

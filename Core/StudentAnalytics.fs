@@ -12,9 +12,16 @@ let determineStatus (average: float) : StudentStatus =
 
 let statusToString (status: StudentStatus) : string =
     match status with
-    | Passed -> " (Passed)"
-    | Failed -> " (Failed)"
+    | Passed -> "Passed"
+    | Failed -> "Failed"
 
+let gradeLetter (average: float) : string =
+    match average with
+    | a when a >= 85.0 -> "A"
+    | a when a >= 75.0 -> "B"
+    | a when a >= 65.0 -> "C"
+    | a when a >= passThreshold -> "D"
+    | _ -> "F"
 
 let highestGrade (grades: float list) : float option =
     match grades with
@@ -57,6 +64,7 @@ let formatReport (report: StudentReport) : string =
       sprintf "Grades  : %s" gradesText
       sprintf "Count   : %d" (List.length s.Grades)
       sprintf "Average : %.2f" report.Average
+      sprintf "Letter  : %s" (gradeLetter report.Average)
       sprintf "Highest : %s" (optToString (highestGrade s.Grades))
       sprintf "Lowest  : %s" (optToString (lowestGrade s.Grades))
       sprintf "Status  : %s" (statusToString report.Status)
